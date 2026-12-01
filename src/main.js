@@ -375,9 +375,11 @@ function showAction(slot, icon, name, fill, locked = false) {
 }
 
 function showActions() {
+  const { fallen } = champion.hero;
   champion.spells().forEach(({ skill, unlocked, wait }, index) => {
-    if (unlocked) showAction(spellButtons[index], skill.id, skill.name, champion.hero.fallen ? 0 : (1 - wait / skill.cooldown) * 100);
-    else showAction(spellButtons[index], 'lock', `Vague ${skill.wave + 1}`, 0, true);
+    if (!unlocked) showAction(spellButtons[index], 'lock', `Vague ${skill.wave + 1}`, 0, true);
+    else if (fallen) showAction(spellButtons[index], skill.id, 'À terre', 0, true); // jusqu'à la vague suivante
+    else showAction(spellButtons[index], skill.id, skill.name, (1 - wait / skill.cooldown) * 100);
   });
   for (const [id, slot] of Object.entries(powerButtons)) showAction(slot, id, POWERS[id].name, (state.power[id].charge / powerNeed(id)) * 100);
 }
@@ -438,7 +440,7 @@ function refreshUi() {
   // premiers pas, sinon la composition de la vague.
   const firstSteps = state.phase === 'build' && state.wave === 0 && towers.length === 0;
   ui.hint.classList.toggle('note', state.aiming || noteText !== '');
-  if (state.aiming) ui.hint.textContent = 'Touchez le chemin : le chevalier ira s’y poster';
+  if (state.aiming) ui.hint.textContent = `Touchez le chemin : votre ${HEROES[state.heroType].name.toLowerCase()} ira s’y poster`;
   else if (noteText) ui.hint.textContent = noteText;
   else if (firstSteps) ui.hint.textContent = 'Choisissez une défense, puis touchez une case libre';
   else ui.hint.textContent = `Vague ${waveNo} : ${describeWave(WAVES[waveNo - 1])}`;
