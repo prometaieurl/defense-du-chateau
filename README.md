@@ -1,21 +1,29 @@
 # Défense du château
 
 Un jeu de défense médiéval pour téléphone, à jouer dans le navigateur : on pose des tours
-le long du chemin, on envoie un chevalier barrer la route et on déclenche des pouvoirs pour
-arrêter quinze vagues de squelettes avant qu'elles n'atteignent le château.
+le long du chemin, on envoie un héros barrer la route et on déclenche des pouvoirs pour
+arrêter quinze vagues de squelettes et cinq boss avant qu'ils n'atteignent le château.
 
 ## Jouer
 
 Le jeu est en ligne : **https://prometaieurl.github.io/defense-du-chateau/**
 
+- Au départ, choisir son héros :
+  - **chevalier** : solide, retient trois ennemis ;
+  - **archère** : tire vite et loin ;
+  - **magicien** : boules de feu qui touchent tout un groupe, mais fragile.
+
+  Chacun a deux sorts et deux talents, qui se débloquent après les vagues 2, 5 et 8.
 - Choisir une défense dans la barre du bas, puis toucher une case libre pour la construire.
   Quatre défenses : archers (tir rapide), catapulte (explosion), baliste (gros dégâts, perce
   les boucliers) et tour de givre (ralentit les ennemis).
 - Toucher une tour déjà posée pour l'améliorer (trois niveaux) ou la revendre.
-- Le chevalier : toucher son portrait, à droite, puis un endroit du chemin. Il s'y poste,
-  retient les ennemis et les frappe. S'il tombe, il revient au château après quelques secondes.
-- Le pouvoir ultime : l'anneau autour de l'éclair, à droite, se remplit à chaque ennemi
-  vaincu. Plein, il donne le choix entre une volée de flèches, la foudre et une pluie de boulets.
+- Le héros : toucher son portrait, à droite, puis un endroit du chemin. Il s'y poste et
+  combat. S'il tombe, il ne revient qu'à la vague suivante.
+- Pendant une vague, la barre du bas montre les deux sorts du héros (bleus) et les trois
+  pouvoirs ultimes (dorés). Chaque bouton se remplit pendant sa recharge et s'illumine quand
+  il est prêt. Les pouvoirs se rechargent à chaque ennemi vaincu, d'autant plus lentement
+  qu'ils sont puissants (flèches, puis boulets, puis foudre).
 - Le bouton « ×1 / ×2 » en haut à droite accélère la partie ; le haut-parleur coupe le son.
 
 Sur téléphone, le menu du navigateur propose « Ajouter à l'écran d'accueil » : le jeu
@@ -39,7 +47,7 @@ Les fichiers à connaître, dans `src/` :
 - `config.js` : tous les réglages (prix et force des tours, ennemis, vagues, héros, pouvoirs).
   C'est là qu'on équilibre le jeu.
 - `main.js` : le jeu lui-même (boucle, tours, ennemis, interface).
-- `hero.js` et `powers.js` : le chevalier et les trois pouvoirs ultimes.
+- `hero.js` et `powers.js` : les héros (et leurs sorts) et les trois pouvoirs ultimes.
 - `scenery.js` et `ground.js` : le décor et le sol.
 - `fx.js` et `audio.js` : les effets visuels et les sons.
 - `simulate.js` : un outil qui joue des parties accélérées pour mesurer la difficulté après
@@ -54,7 +62,7 @@ mêmes packs, pas encore utilisés ; pour s'en servir, en copier un dans `modele
 ## Crédits
 
 - Modèles 3D : packs KayKit « Medieval Hexagon Pack », « Character Pack : Skeletons » et
-  « Character Pack : Adventurers » (le chevalier) de
+  « Character Pack : Adventurers » (les héros) de
   [Kay Lousberg](https://www.kaylousberg.com), licence CC0.
 - Bruitages : créés avec Fish Audio ; ceux du héros, du givre et des pouvoirs sont fabriqués
   par le programme.

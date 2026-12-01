@@ -1,7 +1,7 @@
 // Outil de réglage, chargé uniquement en développement. Il joue des parties accélérées avec
 // des joueurs simulés pour mesurer la difficulté après un changement dans config.js.
 // Dans la console du navigateur :  __sim.report(30)   (30 parties par type de joueur)
-import { GRID, TOWERS, ENEMIES, WAVES, HERO, POWER } from './config.js';
+import { GRID, TOWERS, ENEMIES, WAVES, HEROES, POWERS } from './config.js';
 import { blocked, pathOrder, key } from './grid.js';
 
 export function installSimulator(game) {
@@ -61,21 +61,41 @@ export function installSimulator(game) {
     };
   }
 
-  // Pouvoir ultime : le joueur avisé choisit selon ce qu'il a en face (foudre contre les
-  // costauds, flèches contre une foule, boulets sinon) ; le débutant en prend un au hasard.
-  function castPower(wise) {
+  // Pouvoirs ultimes : chacun a sa jauge. Le joueur avisé garde la foudre pour les costauds,
+  // les flèches pour les foules ; le débutant les lance un peu au hasard.
+  function castPowers(wise) {
     const foes = game.enemies;
-    if (!game.powerReady() || foes.length < 4) return;
+    if (foes.length < 4) return;
     const tough = foes.filter((e) => e.def.boss || e.maxHp >= 12 * e.hpScale).length;
-    const ids = Object.keys(POWER.list);
-    const id = !wise ? ids[Math.floor(Math.random() * ids.length)] : tough >= 2 || foes.some((e) => e.def.boss) ? 'foudre' : foes.length >= 10 ? 'fleches' : 'boulets';
-    game.usePower(id);
+    for (const id of Object.keys(POWERS)) {
+      if (!game.powerReady(id)) continue;
+      if (wise && id === 'foudre' && tough < 2 && !foes.some((e) => e.def.boss)) continue;
+      if (wise && id === 'fleches' && foes.length < 8) continue;
+      if (wise && id === 'boulets' && foes.length < 5) continue;
+      if (!wise && Math.random() < 0.5) continue;
+      game.usePower(id);
+    }
   }
 
-  // heroPost : où le joueur envoie le héros (null = il le laisse devant le château).
-  function playOnce({ buy, heroPost, wise }) {
+  // Sorts du héros : lancés dès qu'ils sont prêts (le héros refuse de lui-même s'il n'a
+  // personne à portée). Le débutant y pense moins souvent.
+  function castSpells(wise) {
+    if (game.state.phase !== 'wave' || game.hero.fallen) return;
+    game.heroSpells().forEach(({ skill, unlocked, wait }, index) => {
+      if (!unlocked || wait > 0) return;
+      if (!wise && Math.random() < 0.6) return;
+      // Le rempart du chevalier se garde pour les mauvais moments.
+      if (skill.id === 'rempart' && game.hero.hp > game.hero.maxHp * 0.5) return;
+      game.castSpell(index, true);
+    });
+  }
+
+  // hero : héros joué. heroPost(hero) : où le joueur l'envoie (null = il le laisse devant le
+  // château).
+  function playOnce({ buy, heroPost, wise }, hero) {
+    game.chooseHero(hero);
     game.reset();
-    const post = heroPost();
+    const post = heroPost(hero);
     if (post !== null) game.sendHero(post);
     for (let guard = 0; guard < 3000 && (game.state.phase === 'build' || game.state.phase === 'wave'); guard++) {
       if (game.state.phase === 'build') {
@@ -83,7 +103,8 @@ export function installSimulator(game) {
         game.startWave();
       }
       game.step(1);
-      castPower(wise);
+      castPowers(wise);
+      castSpells(wise);
     }
     return { won: game.state.phase === 'won', hp: game.state.castleHp, wave: game.state.wave + 1 };
   }
@@ -91,20 +112,24 @@ export function installSimulator(game) {
   const between = (low, high) => low + Math.random() * (high - low);
   const PLAYERS = {
     'débutant, pose au hasard le long du chemin': () => ({ buy: buyer(() => shuffled(nearPath), 0.5), heroPost: () => (Math.random() < 0.5 ? null : between(2, 18)), wise: false }),
-    'appliqué, choisit de bonnes cases': () => ({ buy: buyer(() => shuffled(goodCells), 0.5), heroPost: () => between(5, 13), wise: true }),
-    'expert, connaît les meilleures cases': () => ({ buy: buyer(() => best, 0.5), heroPost: () => 12, wise: true }),
+    'appliqué, choisit de bonnes cases': () => ({ buy: buyer(() => shuffled(goodCells), 0.5), heroPost: () => between(6, 14), wise: true }),
+    // L'expert poste le chevalier au cœur de ses tours, et les tireurs un peu en retrait.
+    'expert, connaît les meilleures cases': () => ({ buy: buyer(() => best, 0.5), heroPost: (hero) => (hero === 'chevalier' ? 12 : 13.5), wise: true }),
     'débutant qui n’améliore jamais': () => ({ buy: buyer(() => shuffled(nearPath), 0), heroPost: () => null, wise: false }),
   };
+  const heroIds = Object.keys(HEROES);
 
-  // Joue `games` parties avec un type de joueur et résume le résultat.
-  function series(player, games = 30) {
-    const results = Array.from({ length: games }, () => playOnce(PLAYERS[player]()));
+  // Joue `games` parties avec un type de joueur et résume le résultat. hero : le héros joué
+  // (par défaut, un héros au hasard à chaque partie).
+  function series(player, games = 30, hero = null) {
+    const results = Array.from({ length: games }, () => playOnce(PLAYERS[player](), hero ?? heroIds[Math.floor(Math.random() * heroIds.length)]));
     const wins = results.filter((r) => r.won);
     const losses = results.filter((r) => !r.won);
     const average = (list, pick) => (list.length ? +(list.reduce((sum, r) => sum + pick(r), 0) / list.length).toFixed(1) : null);
     game.reset();
     return {
       joueur: player,
+      heros: hero ?? 'au hasard',
       victoires: `${wins.length}/${games}`,
       vieRestanteSiVictoire: average(wins, (r) => r.hp),
       // nombre de défaites à chaque vague, par exemple { 7: 3, 9: 1 }
@@ -115,7 +140,7 @@ export function installSimulator(game) {
   window.__sim = {
     // Les réglages en cours : on peut les modifier ici pour essayer une valeur sans recharger
     // la page, par exemple  __sim.config.ENEMIES.mage.hp = 10  puis  __sim.report()
-    config: { TOWERS, ENEMIES, WAVES, HERO, POWER },
+    config: { TOWERS, ENEMIES, WAVES, HEROES, POWERS },
     players: Object.keys(PLAYERS),
     series,
     report: (games = 30) => Object.keys(PLAYERS).map((player) => series(player, games)),

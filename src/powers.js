@@ -1,7 +1,7 @@
 // Pouvoirs ultimes : volée de flèches, foudre, pluie de boulets. Leurs réglages sont dans
 // config.js (POWER) ; main.js gère la jauge et les boutons.
 import * as THREE from 'three';
-import { POWER, WAVES } from './config.js';
+import { POWERS, WAVES } from './config.js';
 import { pointOnPath, pathLength } from './grid.js';
 import { models } from './assets.js';
 
@@ -41,7 +41,7 @@ export function createPowers({ scene, fx, state, enemies, projectiles, hitEnemy,
   }
 
   function castArrows() {
-    const { damage, hits } = POWER.list.fleches;
+    const { damage, hits } = POWERS.fleches;
     const perHit = (damage * waveScale()) / hits;
     for (let i = 0; i < hits; i++) {
       const start = 0.15 + i * 0.4;
@@ -122,7 +122,7 @@ export function createPowers({ scene, fx, state, enemies, projectiles, hitEnemy,
   }
 
   function castBolt() {
-    const { damage, jumps, fade, stun } = POWER.list.foudre;
+    const { damage, jumps, fade, stun } = POWERS.foudre;
     const strongest = [...enemies].sort((a, b) => b.hp - a.hp).slice(0, jumps);
     // L'éclair tombe sur le plus résistant, puis saute de proche en proche.
     const chain = [strongest.shift()];
@@ -156,7 +156,7 @@ export function createPowers({ scene, fx, state, enemies, projectiles, hitEnemy,
   // ---------- Pluie de boulets ----------
 
   function castBoulders() {
-    const { damage, count, splash } = POWER.list.boulets;
+    const { damage, count, splash } = POWERS.boulets;
     // Cibles : les ennemis les plus avancés, là où ils seront à l'arrivée du boulet, en
     // évitant de viser deux fois le même endroit.
     const spots = [];
