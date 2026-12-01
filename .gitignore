@@ -1,0 +1,6 @@
+# Bibliothèques téléchargées par « npm install » et version compilée du jeu : se recréent
+node_modules/
+dist/
+
+# Réglages locaux de l'outil de développement
+.claude/

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1d160d" />
+    <meta name="description" content="Défendez le château contre douze vagues de squelettes." />
+    <!-- Permet d'installer le jeu sur l'écran d'accueil du téléphone, en plein écran -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/icons/icone-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icone-180.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Château" />
+    <title>Défense du château</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="vignette"></div>
+    <div id="flash"></div>
+
+    <header id="hud">
+      <div class="stat">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#e2574c" stroke="#5a1410" stroke-width="1.4" d="M12 21s-8-5.2-8-11.2A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8C20 15.800 12 21 12 21z" />
+        </svg>
+        <span class="stat-text"><span class="label">Château</span><span id="hp" class="value">10</span></span>
+      </div>
+      <div class="stat">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="#f1c24b" stroke="#6b4a0c" stroke-width="1.4" />
+          <circle cx="12" cy="12" r="5.4" fill="none" stroke="#b98a1c" stroke-width="1.4" />
+        </svg>
+        <span class="stat-text"><span class="label">Or</span><span id="gold" class="value">100</span></span>
+      </div>
+      <div class="stat">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="none" stroke="#3a2a12" stroke-width="2.2" stroke-linecap="round" d="M6 3v18" />
+          <path fill="#5b8fd6" stroke="#1d3a66" stroke-width="1.4" stroke-linejoin="round" d="M7 4h12l-3 4 3 4H7z" />
+        </svg>
+        <span class="stat-text"><span class="label">Vague</span><span id="wave" class="value">1/8</span></span>
+      </div>
+    </header>
+
+    <button id="mute" type="button" aria-label="Couper le son" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="speaker" d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" />
+        <path class="waves" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11" />
+        <path class="cross" d="M15.500 9.500l5 5M20.500 9.500l-5 5" />
+      </svg>
+    </button>
+
+    <button id="speed" type="button" aria-label="Accélérer le jeu" aria-pressed="false">×1</button>
+
+    <div id="fps" hidden></div>
+    <div id="toast" hidden></div>
+    <div id="banner"></div>
+
+    <footer id="bar">
+      <p id="hint"></p>
+      <div id="shop"></div>
+      <!-- Menu d'une tour déjà posée : il prend la place de la boutique quand on la touche. -->
+      <div id="tower-menu" hidden>
+        <button id="upgrade" type="button">
+          <span id="upgrade-label">Améliorer</span>
+          <span id="upgrade-cost" class="price"><i class="coin"></i><span id="upgrade-price">60</span></span>
+        </button>
+        <button id="sell" type="button">
+          <span>Vendre</span>
+          <span class="price"><i class="coin"></i><span>+<span id="sell-value">30</span></span></span>
+        </button>
+        <button id="close-menu" type="button" aria-label="Fermer le menu de la tour">✕</button>
+      </div>
+      <button id="start" type="button">Lancer la vague 1</button>
+    </footer>
+
+    <div id="end" hidden>
+      <div class="scroll">
+        <h1 id="end-title"></h1>
+        <p id="end-text"></p>
+        <button id="restart" type="button">Rejouer</button>
+      </div>
+    </div>
+
+    <div id="title">
+      <div class="scroll">
+        <p class="overline">Les squelettes approchent</p>
+        <h1>Défense<br />du Château</h1>
+        <p class="rule"><span></span></p>
+        <button id="play" type="button">Jouer</button>
+      </div>
+    </div>
+
+    <div id="loading">Chargement…</div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
