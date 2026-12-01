@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#1d160d" />
-    <meta name="description" content="Défendez le château contre douze vagues de squelettes." />
+    <meta name="description" content="Défendez le château contre quinze vagues de squelettes." />
     <!-- Permet d'installer le jeu sur l'écran d'accueil du téléphone, en plein écran -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icone-192.png" />
@@ -55,6 +55,22 @@
     </button>
 
     <button id="speed" type="button" aria-label="Accélérer le jeu" aria-pressed="false">×1</button>
+
+    <!-- Héros : un toucher sur son portrait, puis un toucher sur le chemin pour l'y envoyer.
+         L'anneau autour du portrait montre sa vie. -->
+    <button id="hero" type="button" aria-label="Envoyer le chevalier sur le chemin" aria-pressed="false">
+      <img id="hero-face" alt="" />
+      <span id="hero-wait" hidden></span>
+    </button>
+
+    <!-- Pouvoir ultime : l'anneau se remplit à chaque ennemi vaincu ; plein, le bouton ouvre
+         le choix des trois pouvoirs. -->
+    <button id="power" type="button" aria-label="Pouvoir ultime en charge">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M13.500 2 5 13.500h5.500L9.500 22 19 9.800h-5.800z" />
+      </svg>
+    </button>
+    <div id="power-menu" hidden></div>
 
     <div id="fps" hidden></div>
     <div id="toast" hidden></div>

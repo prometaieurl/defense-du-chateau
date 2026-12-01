@@ -1,7 +1,8 @@
 // Sons du jeu. Les bruitages sont des enregistrements (fichiers MP3 dans public/sounds, créés
 // avec Fish Audio) : pour en changer un, il suffit de remplacer le fichier en gardant le même
 // nom. Si un fichier manque, la flèche, la catapulte et les pièces ont un son de secours
-// fabriqué par le programme (plus bas dans ce fichier).
+// fabriqué par le programme (plus bas dans ce fichier). Les sons du héros, du givre et des
+// pouvoirs ultimes sont eux aussi fabriqués par le programme, sans fichier.
 
 // nom utilisé dans le code -> fichier, volume (0 à 1) et écart minimal entre deux lectures (s)
 const RECORDED = {
@@ -158,6 +159,56 @@ const SYNTHESIZED = {
     make(volume, pitch) {
       tone({ from: 520 * pitch, to: 780 * pitch, length: 0.28, volume: 0.07 * volume });
       tone({ at: 0.09, from: 780 * pitch, to: 1170 * pitch, length: 0.3, volume: 0.05 * volume });
+    },
+  },
+  // Foudre : un claquement sec, puis un grondement qui roule et s'éteint.
+  thunder: {
+    gap: 0.3,
+    make(volume) {
+      sweep({ from: 6000, to: 900, length: 0.09, volume: 0.8 * volume, q: 0.5 });
+      sweep({ at: 0.03, from: 1400, to: 90, length: 1.3, volume: 0.6 * volume, attack: 0.02, q: 0.4, type: 'lowpass' });
+      tone({ at: 0.02, from: 95, to: 38, length: 1.1, volume: 0.45 * volume });
+    },
+  },
+  // Tour de givre : un souffle aigu et deux notes de cristal.
+  frost: {
+    gap: 0.5,
+    make(volume, pitch) {
+      sweep({ from: 5200 * pitch, to: 2600 * pitch, length: 0.3, volume: 0.06 * volume, q: 4 });
+      tone({ from: 1760 * pitch, to: 1320 * pitch, length: 0.35, volume: 0.03 * volume });
+      tone({ at: 0.06, from: 2637 * pitch, length: 0.25, volume: 0.02 * volume });
+    },
+  },
+  // Épée du héros : sifflement de la lame, puis choc métallique.
+  sword: {
+    gap: 0.12,
+    make(volume, pitch) {
+      sweep({ from: 900 * pitch, to: 3600 * pitch, length: 0.1, volume: 0.13 * volume, q: 1.4 });
+      tone({ at: 0.09, from: 1900 * pitch, to: 1500 * pitch, length: 0.16, volume: 0.06 * volume, type: 'triangle' });
+      tone({ at: 0.09, from: 3120 * pitch, length: 0.1, volume: 0.03 * volume });
+    },
+  },
+  // Pouvoir ultime prêt : quatre notes qui montent.
+  ready: {
+    gap: 1,
+    make(volume) {
+      [523, 659, 784, 1047].forEach((note, i) => tone({ at: i * 0.09, from: note, length: 0.3, volume: 0.09 * volume, type: 'triangle' }));
+    },
+  },
+  // Héros à terre : deux notes graves qui tombent.
+  fall: {
+    gap: 1,
+    make(volume) {
+      tone({ from: 300, to: 150, length: 0.4, volume: 0.16 * volume, type: 'triangle' });
+      tone({ at: 0.2, from: 200, to: 90, length: 0.6, volume: 0.16 * volume, type: 'triangle' });
+    },
+  },
+  // Invocation du roi liche : souffle qui monte sur une note sombre.
+  summon: {
+    gap: 0.5,
+    make(volume, pitch) {
+      sweep({ from: 200, to: 900, length: 0.5, volume: 0.18 * volume, attack: 0.2, q: 2 });
+      tone({ from: 110 * pitch, to: 82 * pitch, length: 0.6, volume: 0.12 * volume, type: 'sawtooth' });
     },
   },
   // Pièces d'or : deux tintements clairs et rapprochés.
