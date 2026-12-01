@@ -188,6 +188,14 @@ const SYNTHESIZED = {
       tone({ at: 0.09, from: 3120 * pitch, length: 0.1, volume: 0.03 * volume });
     },
   },
+  // Boule de feu du magicien : un souffle qui gonfle, sur une note grave.
+  fire: {
+    gap: 0.15,
+    make(volume, pitch) {
+      sweep({ from: 300 * pitch, to: 1400 * pitch, length: 0.22, volume: 0.14 * volume, attack: 0.08, q: 0.9, type: 'lowpass' });
+      tone({ from: 160 * pitch, to: 70 * pitch, length: 0.2, volume: 0.12 * volume });
+    },
+  },
   // Pouvoir ultime prêt : quatre notes qui montent.
   ready: {
     gap: 1,

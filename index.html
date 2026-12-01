@@ -58,19 +58,10 @@
 
     <!-- Héros : un toucher sur son portrait, puis un toucher sur le chemin pour l'y envoyer.
          L'anneau autour du portrait montre sa vie. -->
-    <button id="hero" type="button" aria-label="Envoyer le chevalier sur le chemin" aria-pressed="false">
+    <button id="hero" type="button" aria-label="Envoyer le héros sur le chemin" aria-pressed="false">
       <img id="hero-face" alt="" />
-      <span id="hero-wait" hidden></span>
+      <span id="hero-wait" hidden>K.-O.</span>
     </button>
-
-    <!-- Pouvoir ultime : l'anneau se remplit à chaque ennemi vaincu ; plein, le bouton ouvre
-         le choix des trois pouvoirs. -->
-    <button id="power" type="button" aria-label="Pouvoir ultime en charge">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M13.500 2 5 13.500h5.500L9.500 22 19 9.800h-5.800z" />
-      </svg>
-    </button>
-    <div id="power-menu" hidden></div>
 
     <div id="fps" hidden></div>
     <div id="toast" hidden></div>
@@ -92,6 +83,9 @@
         <button id="close-menu" type="button" aria-label="Fermer le menu de la tour">✕</button>
       </div>
       <button id="start" type="button">Lancer la vague 1</button>
+      <!-- Pendant une vague, à la place du bouton ci-dessus : deux sorts du héros (bleus)
+           puis trois pouvoirs ultimes (dorés). Les boutons sont créés par le jeu. -->
+      <div id="actions" hidden></div>
     </footer>
 
     <div id="end" hidden>
@@ -107,6 +101,9 @@
         <p class="overline">Les squelettes approchent</p>
         <h1>Défense<br />du Château</h1>
         <p class="rule"><span></span></p>
+        <p class="pick-title">Choisissez votre héros</p>
+        <div id="hero-pick"></div>
+        <p id="hero-text"></p>
         <button id="play" type="button">Jouer</button>
       </div>
     </div>

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { TOWERS, ENEMIES, HERO } from './config.js';
+import { TOWERS, ENEMIES, HEROES } from './config.js';
 import { SCENERY_MODELS } from './scenery.js';
 
 THREE.Cache.enabled = true; // tous les modèles d'un pack partagent la même image de texture
@@ -13,29 +13,32 @@ const loader = new GLTFLoader();
 
 export const models = {}; // nom -> objet 3D à cloner (bâtiments, nature, projectiles)
 export const characters = {}; // type d'ennemi -> { scene, clips } : personnage animé prêt à cloner
-export const heroCharacter = {}; // { scene, clips } du héros, même principe
+export const heroCharacters = {}; // identifiant du héros -> { scene, clips }, même principe
 
 // Chaque pack n'utilise qu'une seule image de texture : le jeu la charge une fois, et tous
 // les modèles du pack partagent le même matériau, simple à calculer pour un téléphone.
 // (Les fichiers des modèles ne contiennent plus cette image : voir le dossier public/models.)
-const PACK_TEXTURES = { medieval: 'hexagons_medieval.png', skeletons: 'skeleton_texture.png', heroes: 'knight_texture.png' };
+// Les héros font exception : chacun a sa propre image, donc son propre matériau (« hero:mage »).
+const PACKS = ['medieval', 'skeletons', 'heroes'];
+const PACK_TEXTURES = { medieval: 'medieval/hexagons_medieval.png', skeletons: 'skeletons/skeleton_texture.png' };
+for (const [id, def] of Object.entries(HEROES)) PACK_TEXTURES[`hero:${id}`] = `heroes/${def.texture}`;
 const materials = {};
 export const packMaterial = (pack) => materials[pack];
 const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0xffe65c });
 
 async function loadPackMaterial(pack) {
-  const map = await new THREE.TextureLoader().loadAsync(`${BASE}${pack}/${PACK_TEXTURES[pack]}`);
+  const map = await new THREE.TextureLoader().loadAsync(`${BASE}${PACK_TEXTURES[pack]}`);
   map.flipY = false; // les modèles glTF attendent l'image dans ce sens
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   materials[pack] = new THREE.MeshLambertMaterial({ map });
 }
 
-function shareMaterial(pack, root) {
+function shareMaterial(material, root) {
   root.traverse((node) => {
     if (!node.isMesh) return;
     const original = node.material;
-    node.material = original.name === 'Glow' ? eyeMaterial : materials[pack]; // Glow : yeux luisants
+    node.material = original.name === 'Glow' ? eyeMaterial : materials[material]; // Glow : yeux luisants
     original.map?.dispose();
     original.dispose();
   });
@@ -58,11 +61,12 @@ function toBytes(text) {
   return bytes.buffer;
 }
 
-async function loadModel(pack, name) {
+// material : matériau à donner au modèle, celui de son pack sauf pour les héros.
+async function loadModel(pack, name, material = pack) {
   const data = packs[pack][name];
   if (!data) throw new Error(`Modèle « ${name} » absent du paquet « ${pack} » : relancer « npm run paquets »`);
   const gltf = await loader.parseAsync(toBytes(data), '');
-  shareMaterial(pack, gltf.scene);
+  shareMaterial(material, gltf.scene);
   return gltf;
 }
 
@@ -97,7 +101,8 @@ function rigidToSkinned(mesh, toBone, boneIndex, skeleton, like) {
 
 // Un personnage KayKit est fait d'une dizaine de morceaux. Les dessiner séparément coûterait
 // cher avec 30 ennemis à l'écran : on les fusionne en un corps (et une paire d'yeux).
-function bakeCharacter(gltf, { gear = {}, tint, hide = [], pack = 'skeletons' }) {
+// opacity : transparence du corps (les spectres). material : matériau du corps.
+function bakeCharacter(gltf, { gear = {}, tint, opacity = 1, hide = [], material = 'skeletons' }) {
   // On travaille sur une copie : le même fichier sert à plusieurs ennemis (brute et chef).
   const root = cloneSkinned(gltf.scene);
   // Pièces livrées avec le personnage mais dont on ne veut pas (armes de rechange du héros).
@@ -147,21 +152,23 @@ function bakeCharacter(gltf, { gear = {}, tint, hide = [], pack = 'skeletons' })
   }
 
   const identity = new THREE.Matrix4();
-  const addSkinned = (geometries, material, castShadow) => {
+  const addSkinned = (geometries, skin, castShadow) => {
     if (geometries.length === 0) return;
-    const mesh = new THREE.SkinnedMesh(mergeGeometries(geometries), material);
+    const mesh = new THREE.SkinnedMesh(mergeGeometries(geometries), skin);
     mesh.frustumCulled = false; // la boîte englobante d'un modèle animé n'est pas fiable
     mesh.castShadow = castShadow;
     rig.add(mesh);
     mesh.bind(skeleton, identity);
     for (const geometry of geometries) geometry.dispose();
   };
-  let bodyMaterial = materials[pack];
-  if (tint !== undefined) {
-    bodyMaterial = materials[pack].clone();
-    bodyMaterial.color.set(tint);
+  let bodyMaterial = materials[material];
+  if (tint !== undefined || opacity < 1) {
+    bodyMaterial = materials[material].clone();
+    if (tint !== undefined) bodyMaterial.color.set(tint);
+    bodyMaterial.transparent = opacity < 1;
+    bodyMaterial.opacity = opacity;
   }
-  addSkinned(body, bodyMaterial, true);
+  addSkinned(body, bodyMaterial, opacity === 1);
   addSkinned(eyes, eyeMaterial, false);
 
   return { scene: root, clips: Object.fromEntries(gltf.animations.map((clip) => [clip.name, clip])) };
@@ -179,12 +186,13 @@ export async function loadAssets() {
   const gear = [...new Set([...enemyDefs.flatMap((def) => Object.values(def.gear)), ...tops])];
   const characterNames = [...new Set(enemyDefs.map((def) => def.model))];
 
-  await Promise.all(Object.keys(PACK_TEXTURES).flatMap((pack) => [loadPackMaterial(pack), loadPack(pack)]));
+  await Promise.all([...Object.keys(PACK_TEXTURES).map(loadPackMaterial), ...PACKS.map(loadPack)]);
   const loadInto = async (pack, name) => (models[name] = (await loadModel(pack, name)).scene);
-  const [, , knight, ...characterFiles] = await Promise.all([
+  const heroIds = Object.keys(HEROES);
+  const [, , heroFiles, ...characterFiles] = await Promise.all([
     Promise.all(medieval.map((name) => loadInto('medieval', name))),
     Promise.all(gear.map((name) => loadInto('skeletons', name))),
-    loadModel('heroes', HERO.model),
+    Promise.all(heroIds.map((id) => loadModel('heroes', HEROES[id].model, `hero:${id}`))),
     ...characterNames.map((name) => loadModel('skeletons', name)),
   ]);
   for (const pack of Object.keys(packs)) delete packs[pack]; // les paquets ne servent plus : on libère la mémoire
@@ -193,5 +201,5 @@ export async function loadAssets() {
   for (const [type, def] of Object.entries(ENEMIES)) {
     characters[type] = bakeCharacter(characterFiles[characterNames.indexOf(def.model)], def);
   }
-  Object.assign(heroCharacter, bakeCharacter(knight, { hide: HERO.hide, pack: 'heroes' }));
+  heroIds.forEach((id, i) => (heroCharacters[id] = bakeCharacter(heroFiles[i], { hide: HEROES[id].hide, material: `hero:${id}` })));
 }
