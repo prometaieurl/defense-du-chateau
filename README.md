@@ -1,15 +1,21 @@
 # Défense du château
 
 Un jeu de défense médiéval pour téléphone, à jouer dans le navigateur : on pose des tours
-d'archers et des catapultes le long du chemin pour arrêter douze vagues de squelettes avant
-qu'elles n'atteignent le château.
+le long du chemin, on envoie un chevalier barrer la route et on déclenche des pouvoirs pour
+arrêter quinze vagues de squelettes avant qu'elles n'atteignent le château.
 
 ## Jouer
 
 Le jeu est en ligne : **https://prometaieurl.github.io/defense-du-chateau/**
 
 - Choisir une défense dans la barre du bas, puis toucher une case libre pour la construire.
+  Quatre défenses : archers (tir rapide), catapulte (explosion), baliste (gros dégâts, perce
+  les boucliers) et tour de givre (ralentit les ennemis).
 - Toucher une tour déjà posée pour l'améliorer (trois niveaux) ou la revendre.
+- Le chevalier : toucher son portrait, à droite, puis un endroit du chemin. Il s'y poste,
+  retient les ennemis et les frappe. S'il tombe, il revient au château après quelques secondes.
+- Le pouvoir ultime : l'anneau autour de l'éclair, à droite, se remplit à chaque ennemi
+  vaincu. Plein, il donne le choix entre une volée de flèches, la foudre et une pluie de boulets.
 - Le bouton « ×1 / ×2 » en haut à droite accélère la partie ; le haut-parleur coupe le son.
 
 Sur téléphone, le menu du navigateur propose « Ajouter à l'écran d'accueil » : le jeu
@@ -30,24 +36,27 @@ Il faut [Node.js](https://nodejs.org) installé.
 
 Les fichiers à connaître, dans `src/` :
 
-- `config.js` : tous les réglages (prix et force des tours, ennemis, vagues). C'est là qu'on
-  équilibre le jeu.
+- `config.js` : tous les réglages (prix et force des tours, ennemis, vagues, héros, pouvoirs).
+  C'est là qu'on équilibre le jeu.
 - `main.js` : le jeu lui-même (boucle, tours, ennemis, interface).
+- `hero.js` et `powers.js` : le chevalier et les trois pouvoirs ultimes.
 - `scenery.js` et `ground.js` : le décor et le sol.
 - `fx.js` et `audio.js` : les effets visuels et les sons.
 - `simulate.js` : un outil qui joue des parties accélérées pour mesurer la difficulté après
   un changement (dans la console du navigateur : `__sim.report()`).
 
 Les modèles 3D utilisés par le jeu sont dans `modeles/`. Le jeu ne les charge pas un par un :
-`npm run paquets` les regroupe en deux fichiers, `public/models/medieval.json` et
-`public/models/skeletons.json`. Le dossier `modeles-en-reserve/` contient d'autres modèles des
+`npm run paquets` les regroupe en un fichier par pack dans `public/models/` (`medieval.json`,
+`skeletons.json`, `heroes.json`). Le dossier `modeles-en-reserve/` contient d'autres modèles des
 mêmes packs, pas encore utilisés ; pour s'en servir, en copier un dans `modeles/` et relancer
 `npm run paquets`.
 
 ## Crédits
 
-- Modèles 3D : packs KayKit « Medieval Hexagon Pack » et « Character Pack : Skeletons » de
+- Modèles 3D : packs KayKit « Medieval Hexagon Pack », « Character Pack : Skeletons » et
+  « Character Pack : Adventurers » (le chevalier) de
   [Kay Lousberg](https://www.kaylousberg.com), licence CC0.
-- Bruitages : créés avec Fish Audio.
+- Bruitages : créés avec Fish Audio ; ceux du héros, du givre et des pouvoirs sont fabriqués
+  par le programme.
 - Moteur 3D : [three.js](https://threejs.org).
 - Code écrit avec Claude.

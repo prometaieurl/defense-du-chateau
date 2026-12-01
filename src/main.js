@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import './style.css';
-import { GRID, START_GOLD, WAVE_BONUS, GROUP_PAUSE, TOWERS, ENEMIES, WAVES, CASTLE, SELL_REFUND } from './config.js';
-import { loadAssets, models, characters } from './assets.js';
+import { GRID, START_GOLD, WAVE_BONUS, GROUP_PAUSE, TOWERS, ENEMIES, WAVES, CASTLE, SELL_REFUND, HERO, POWER } from './config.js';
+import { loadAssets, models, characters, heroCharacter } from './assets.js';
 import { cellToWorld, worldToCell, inGrid, key, waypoints, pointOnPath, pathLength, blocked } from './grid.js';
 import { createGround, createPlotTexture, createCloudShadows, BOARD } from './ground.js';
 import { buildScenery, CAMPFIRE } from './scenery.js';
 import { createFx } from './fx.js';
 import { play, blip, tickAudio, isMuted, setMuted, setSilent, audioReport } from './audio.js';
+import { createHero } from './hero.js';
+import { createPowers } from './powers.js';
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -36,6 +38,11 @@ const ui = {
   title: $('title'),
   mute: $('mute'),
   speed: $('speed'),
+  hero: $('hero'),
+  heroFace: $('hero-face'),
+  heroWait: $('hero-wait'),
+  power: $('power'),
+  powerMenu: $('power-menu'),
   play: $('play'),
   end: $('end'),
   endTitle: $('end-title'),
@@ -141,6 +148,9 @@ const state = {
   selected: Object.keys(TOWERS)[0], // défense choisie dans la barre du bas
   picked: null, // tour du plateau que le joueur a touchée (menu améliorer / vendre)
   speed: 1, // 1 = vitesse normale, 2 = jeu accéléré
+  charge: 0, // jauge du pouvoir ultime, de 0 à powerNeed()
+  casts: 0, // nombre de pouvoirs déjà déclenchés : la jauge est plus longue à remplir à chaque fois
+  aiming: false, // vrai quand le prochain toucher sur le plateau désigne le poste du héros
 };
 const enemies = [];
 const corpses = [];
@@ -151,6 +161,8 @@ const spawnQueue = [];
 const occupied = new Map(); // case -> tour posée dessus
 
 const playing = () => state.phase === 'build' || state.phase === 'wave';
+// Points à accumuler pour que le pouvoir ultime soit prêt.
+const powerNeed = () => POWER.charge + POWER.growth * state.casts;
 
 // ---------- Tours : modèles ----------
 
@@ -196,41 +208,81 @@ function starTexture(count) {
   return texture;
 }
 
+// Copie teintée d'un matériau (la tour de givre est bleutée), fabriquée une seule fois.
+const tintedMaterials = new Map();
+function tinted(material, color) {
+  const id = `${material.uuid}:${color}`;
+  if (!tintedMaterials.has(id)) {
+    const copy = material.clone();
+    copy.color.set(color);
+    tintedMaterials.set(id, copy);
+  }
+  return tintedMaterials.get(id);
+}
+
+// Cristal de la tour de givre : un grand éclat de glace entouré de trois petits.
+const shard = (radius, stretch, x, y, z, lean) => new THREE.OctahedronGeometry(radius).scale(1, stretch, 1).rotateZ(lean).translate(x, y, z);
+const crystalGeometry = mergeGeometries([
+  shard(0.2, 2, 0, 0, 0, 0),
+  shard(0.09, 1.8, 0.24, -0.2, 0.05, -0.5),
+  shard(0.08, 1.8, -0.2, -0.24, 0.12, 0.5),
+  shard(0.07, 1.8, -0.02, -0.26, -0.24, 0.2),
+]);
+const crystalMaterial = new THREE.MeshLambertMaterial({ color: 0xcdf3ff, emissive: 0x2f9fe0, emissiveIntensity: 1, flatShading: true });
+
 function buildTowerMesh(type, level = 0) {
   const stats = towerStats(type, level);
   const scale = TOWER_SCALE * (1 + LEVEL_GROWTH * level);
   const group = models[stats.model].clone();
   group.traverse((node) => {
     if (!node.isMesh) return;
+    if (stats.tint !== undefined) node.material = tinted(node.material, stats.tint);
     node.castShadow = true;
     node.receiveShadow = true;
   });
-  const turret = stats.turret ? group.getObjectByName(stats.turret) : null;
+  let turret = stats.turret ? group.getObjectByName(stats.turret) : null;
   const arm = stats.arm ? group.getObjectByName(stats.arm) : null;
+  // Pièce d'un autre fichier posée au sommet (l'arbalète géante de la baliste) : elle pivote
+  // autour de son milieu.
+  if (stats.top) {
+    const piece = models[stats.top.model].clone();
+    piece.scale.setScalar(stats.top.scale);
+    piece.position.z = -0.43 * stats.top.scale;
+    piece.traverse((node) => node.isMesh && (node.castShadow = true));
+    turret = new THREE.Group();
+    turret.position.y = stats.top.y;
+    turret.add(piece);
+    group.add(turret);
+  }
+  let crystal = null;
+  if (stats.crystal) {
+    crystal = new THREE.Mesh(crystalGeometry, crystalMaterial);
+    crystal.position.y = stats.crystal;
+    crystal.scale.setScalar(1 + 0.2 * level);
+    crystal.castShadow = true;
+    group.add(crystal);
+  }
   const height = new THREE.Box3().setFromObject(group).max.y;
   group.scale.setScalar(scale);
   if (level > 0) {
     const stars = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTexture(level + 1), transparent: true, depthWrite: false, toneMapped: false }));
-    stars.position.y = height + (turret ? 0.75 : 0.3);
+    stars.position.y = height + (arm ? 0.75 : 0.3);
     stars.scale.set(0.3 * (level + 1), 0.3, 1);
     group.add(stars);
   }
-  return { stats, scale, group, turret, arm, restX: arm ? arm.rotation.x : 0, muzzleY: (turret ? height : height * 0.72) * scale };
+  return { stats, scale, group, turret, arm, crystal, restX: arm ? arm.rotation.x : 0, muzzleY: (turret || crystal ? height : height * 0.72) * scale };
 }
 
 // ---------- Interface ----------
 
-// Les icônes de la boutique sont des photos des vraies tours, prises au lancement du jeu.
-function renderTowerIcon(type) {
-  const { group } = buildTowerMesh(type);
+// Les icônes sont des photos des vrais modèles (tours, héros), prises au lancement du jeu.
+// center : point visé. half : demi-largeur de ce qu'on cadre, en cases.
+function snapshot(subject, center, half, background = 0x4a3d29) {
   const studio = new THREE.Scene();
-  studio.background = new THREE.Color(0x4a3d29);
+  studio.background = new THREE.Color(background);
   const light = new THREE.DirectionalLight(0xfff0d8, 2.6);
   light.position.set(-3, 6, 5);
-  studio.add(new THREE.HemisphereLight(0xffffff, 0x8a7a5a, 1.7), light, group);
-  const box = new THREE.Box3().setFromObject(group);
-  const center = box.getCenter(new THREE.Vector3());
-  const half = box.getSize(new THREE.Vector3()).length() * 0.42;
+  studio.add(new THREE.HemisphereLight(0xffffff, 0x8a7a5a, 1.7), light, subject);
   const lens = new THREE.OrthographicCamera(-half, half, half, -half, 0.1, 50);
   lens.position.set(center.x + 3, center.y + 3.4, center.z + 5);
   lens.lookAt(center);
@@ -240,6 +292,23 @@ function renderTowerIcon(type) {
   return ui.canvas.toDataURL('image/png');
 }
 
+function renderTowerIcon(type) {
+  const { group } = buildTowerMesh(type);
+  const box = new THREE.Box3().setFromObject(group);
+  return snapshot(group, box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3()).length() * 0.42);
+}
+
+// Portrait du héros : le haut du corps, dans sa pose de repos.
+function renderHeroIcon() {
+  const figure = cloneSkinned(heroCharacter.scene);
+  const mixer = new THREE.AnimationMixer(figure);
+  mixer.clipAction(heroCharacter.clips.Idle).play();
+  mixer.setTime(0.3);
+  figure.rotation.y = 0.35;
+  return snapshot(figure, new THREE.Vector3(0, 1.62, 0), 0.9, 0x35507a);
+}
+ui.heroFace.src = renderHeroIcon();
+
 const shopButtons = {};
 for (const [id, def] of Object.entries(TOWERS)) {
   const button = document.createElement('button');
@@ -247,26 +316,65 @@ for (const [id, def] of Object.entries(TOWERS)) {
   button.className = 'card';
   button.innerHTML = `
     <img class="card-icon" src="${renderTowerIcon(id)}" alt="" />
-    <span class="card-text">
-      <span class="card-name">${def.name}</span>
-      <span class="card-cost"><i class="coin"></i>${def.cost}</span>
-    </span>`;
+    <span class="card-name">${def.name}</span>
+    <span class="card-cost"><i class="coin"></i>${def.cost}</span>`;
   button.addEventListener('click', () => {
     blip();
     state.selected = id;
-    refreshUi();
+    setAiming(false);
+    note(`${def.name} : ${def.text}`);
   });
   ui.shop.append(button);
   shopButtons[id] = button;
 }
 
-const french = (number) => number.toLocaleString('fr-FR'); // 2.4 -> « 2,4 »
+// Boutons des trois pouvoirs ultimes, dans le menu qui s'ouvre quand la jauge est pleine.
+const POWER_ICONS = {
+  fleches: '<path d="M4 3l7 7M9 3l7 7M14 3l7 7" /><path d="M11 6.500V10H7.500M16 6.500V10h-3.500M21 6.500V10h-3.500" /><path d="M5 15l2 2M10 15l2 2M15 15l2 2M7 20l2 2M12 20l2 2" />',
+  foudre: '<path class="solid" d="M13.500 2 5 13.500h5.500L9.500 22 19 9.800h-5.800z" />',
+  boulets: '<circle class="solid" cx="8" cy="15" r="5" /><circle class="solid" cx="17" cy="8" r="3.500" /><path d="M13 3l-3 5M21 13l-4 5" />',
+};
+for (const [id, def] of Object.entries(POWER.list)) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${POWER_ICONS[id]}</svg><span>${def.name}</span>`;
+  button.addEventListener('click', () => usePower(id));
+  ui.powerMenu.append(button);
+}
 
-// « 6 squelettes · 4 éclaireurs »
+const french = (number) => number.toLocaleString('fr-FR'); // 2.4 -> « 2,4 »
+const plural = (n, name) => `${n} ${name}${n > 1 ? 's' : ''}`;
+
+// « 6 squelettes · 4 éclaireurs », ou pour une grosse vague « 25 ennemis, dont 2 brutes, 1 mage »
 function describeWave(wave) {
   const counts = new Map();
   for (const g of wave.groups) counts.set(g.type, (counts.get(g.type) ?? 0) + g.count);
-  return [...counts].map(([type, n]) => `${n} ${ENEMIES[type].name}${n > 1 ? 's' : ''}`).join(' · ');
+  if (counts.size <= 2) return [...counts].map(([type, n]) => plural(n, ENEMIES[type].name)).join(' · ');
+  const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
+  // On ne nomme que les plus dangereux, la place manque pour les autres.
+  const notable = [...counts].sort((a, b) => ENEMIES[b[0]].reward - ENEMIES[a[0]].reward).slice(0, 3);
+  return `${total} ennemis, dont ${notable.map(([type, n]) => plural(n, ENEMIES[type].name)).join(', ')}`;
+}
+
+// Message temporaire dans la ligne de conseil (description d'une tour, astuce).
+let noteText = '';
+let noteTimer = 0;
+function note(text, seconds = 4) {
+  noteText = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => {
+    noteText = '';
+    refreshUi();
+  }, seconds * 1000);
+  refreshUi();
+}
+
+// Astuces montrées une seule fois, la première fois qu'elles sont utiles.
+const tipsShown = new Set();
+function tip(id, text) {
+  if (tipsShown.has(id)) return;
+  tipsShown.add(id);
+  note(text, 7);
 }
 
 // Met à jour un compteur et le fait « sauter » quand sa valeur change.
@@ -286,15 +394,27 @@ function refreshUi() {
   setStat(ui.hp, Math.max(0, state.castleHp));
   setStat(ui.wave, `${waveNo}/${WAVES.length}`);
 
+  // Ligne de conseil : par ordre de priorité, le héros à poster, un message temporaire, les
+  // premiers pas, sinon la composition de la vague.
   const firstSteps = state.phase === 'build' && state.wave === 0 && towers.length === 0;
-  ui.hint.textContent = firstSteps
-    ? 'Choisissez une défense, puis touchez une case libre'
-    : `Vague ${waveNo} : ${describeWave(WAVES[waveNo - 1])}`;
+  ui.hint.classList.toggle('note', state.aiming || noteText !== '');
+  if (state.aiming) ui.hint.textContent = 'Touchez le chemin : le chevalier ira s’y poster';
+  else if (noteText) ui.hint.textContent = noteText;
+  else if (firstSteps) ui.hint.textContent = 'Choisissez une défense, puis touchez une case libre';
+  else ui.hint.textContent = `Vague ${waveNo} : ${describeWave(WAVES[waveNo - 1])}`;
 
   for (const [id, button] of Object.entries(shopButtons)) {
     button.setAttribute('aria-pressed', String(id === state.selected));
     button.classList.toggle('poor', state.gold < TOWERS[id].cost);
   }
+
+  // Jauge du pouvoir ultime et bouton du héros.
+  const charged = state.charge >= powerNeed();
+  ui.power.style.setProperty('--charge', Math.round((state.charge / powerNeed()) * 100));
+  ui.power.classList.toggle('ready', charged);
+  ui.power.setAttribute('aria-label', charged ? 'Déclencher un pouvoir ultime' : 'Pouvoir ultime en charge');
+  if (!charged || ended) ui.powerMenu.hidden = true;
+  ui.hero.setAttribute('aria-pressed', String(state.aiming));
 
   // Une tour est touchée : son menu remplace la boutique, ses chiffres remplacent le conseil.
   if (ended && state.picked) setPicked(null);
@@ -304,7 +424,11 @@ function refreshUi() {
   if (picked) {
     const { stats } = picked;
     const next = TOWERS[picked.type].upgrades[picked.level];
-    ui.hint.textContent = `${stats.name} niv. ${picked.level + 1} · dégâts ${stats.damage} · portée ${french(stats.range)} · tir ${french(stats.fireDelay)} s`;
+    const figures = stats.slow
+      ? `ralentit de ${Math.round((1 - stats.slow) * 100)} % · portée ${french(stats.range)}${stats.damage > 0 ? ` · dégâts ${stats.damage}` : ''}`
+      : `dégâts ${stats.damage} · portée ${french(stats.range)} · tir ${french(stats.fireDelay)} s`;
+    ui.hint.classList.remove('note');
+    ui.hint.textContent = `${stats.name} niv. ${picked.level + 1} · ${figures}`;
     ui.upgrade.disabled = !next;
     ui.upgrade.classList.toggle('poor', Boolean(next) && state.gold < next.cost);
     ui.upgradeLabel.textContent = next ? 'Améliorer' : 'Niveau max';
@@ -411,7 +535,8 @@ function tryBuild(c, r, type = state.selected) {
   return true;
 }
 
-// `kick` vaut 1 au moment du tir puis retombe à 0 : le bras de la catapulte se rabat.
+// `kick` vaut 1 au moment du tir puis retombe à 0 : le bras de la catapulte se rabat, le
+// cristal de givre gonfle.
 function animateTower(tower, dt) {
   if (tower.grow < 1) {
     tower.grow = Math.min(1, tower.grow + dt / GROW_TIME);
@@ -424,18 +549,50 @@ function animateTower(tower, dt) {
     tower.turret.rotation.y = tower.yaw + TURRET_FACING;
   }
   if (tower.arm) tower.arm.rotation.x = tower.restX + ARM_SWING * tower.kick ** 2;
+  if (tower.crystal) {
+    tower.crystal.rotation.y += dt * (0.9 + 5 * tower.kick);
+    tower.crystal.position.y = tower.stats.crystal + 0.05 * Math.sin(clock * 2.2 + tower.pos.x);
+    tower.crystal.scale.setScalar((1 + 0.2 * tower.level) * (1 + 0.3 * tower.kick ** 2));
+  }
 }
 
 function pickTarget(tower) {
   const maxDist2 = tower.stats.range * tower.stats.range;
+  const strong = tower.stats.aim === 'strong';
   let best = null;
   for (const e of enemies) {
     const dx = e.group.position.x - tower.pos.x;
     const dz = e.group.position.z - tower.pos.z;
     if (dx * dx + dz * dz > maxDist2) continue;
-    if (!best || e.dist > best.dist) best = e; // vise l'ennemi le plus avancé
+    // La baliste vise le plus résistant ; les autres tours, l'ennemi le plus avancé.
+    if (!best || (strong && e.hp !== best.hp ? e.hp > best.hp : e.dist > best.dist)) best = e;
   }
   return best;
+}
+
+// La tour de givre ne tire pas : elle ralentit d'un coup tous les ennemis à sa portée.
+// Renvoie false s'il n'y avait personne.
+function frostPulse(tower) {
+  const { range, slow, slowTime, damage } = tower.stats;
+  let touched = 0;
+  for (const e of [...enemies]) {
+    const dx = e.group.position.x - tower.pos.x;
+    const dz = e.group.position.z - tower.pos.z;
+    if (dx * dx + dz * dz > range * range) continue;
+    const factor = e.def.boss ? (1 + slow) / 2 : slow; // les chefs résistent mieux au froid
+    e.slow = e.slowTime > 0 ? Math.min(e.slow, factor) : factor;
+    e.slowTime = Math.max(e.slowTime, slowTime);
+    if (damage > 0) hitEnemy(e, damage);
+    touched += 1;
+  }
+  if (touched === 0) return false;
+  tower.kick = 1;
+  const { x, z } = tower.pos;
+  addMark(x, z, range, 0x9fe4ff, 0.55, false, 0.8);
+  addMark(x, z, range, 0x9fe4ff, 0.55, true, 0.13);
+  fx.burst({ x, y: tower.muzzleY, z }, 8, { hue: 0xcff3ff, from: 0.12, to: 0.03, life: 0.6, speed: 1.6, up: 0.4, lit: 1, spread: 0.3 });
+  play('frost');
+  return true;
 }
 
 // ---------- Tour touchée : portée affichée, amélioration, revente ----------
@@ -521,7 +678,9 @@ const barBackMat = new THREE.MeshBasicMaterial({ color: 0x1b140c, toneMapped: fa
 const barFillMat = new THREE.MeshBasicMaterial({ color: 0x8fe35a, toneMapped: false });
 const ahead = new THREE.Vector3();
 
-function spawnEnemy(type, hpScale) {
+// dist : distance déjà parcourue sur le chemin (0 = entrée du plateau). summoned : ennemi
+// invoqué par le roi liche, qui ne rapporte ni or ni charge de pouvoir.
+function spawnEnemy(type, hpScale, { dist = 0, summoned = false } = {}) {
   const def = ENEMIES[type];
   const character = characters[type];
   const hp = Math.max(1, Math.round(def.hp * hpScale));
@@ -548,20 +707,57 @@ function spawnEnemy(type, hpScale) {
   const group = new THREE.Group();
   group.add(model, bar);
   scene.add(group);
-  const enemy = { def, character, group, model, mixer, bar, fill, height, hp, maxHp: hp, hpScale, dist: 0, yaw: null, punch: 0, dead: false };
+  // bounty : or gagné à sa mort. slow / slowTime : ralenti par le givre (0.6 = 60 % de sa
+  // vitesse). stun : secondes de paralysie restantes. blocker : le héros qui le retient.
+  const enemy = { def, character, group, model, mixer, walk, bar, fill, height, hp, maxHp: hp, hpScale, dist, yaw: null, punch: 0, dead: false };
+  Object.assign(enemy, { bounty: summoned ? 0 : def.reward, slow: 1, slowTime: 0, stun: 0, blocker: null, strike: 0, sparkle: 0 });
   if (def.heal) enemy.healTimer = def.heal.every * (0.4 + Math.random() * 0.6);
+  if (def.summon) enemy.summonTimer = def.summon.every * 0.6;
   moveEnemy(enemy, 0);
   enemies.push(enemy);
   if (def.boss) {
-    replay(ui.banner, 'Le chef arrive !');
+    replay(ui.banner, def.banner);
     play('horn', { rate: 0.7, vary: 0 });
     fx.shake(0.45);
   }
 }
 
+// Allure d'un ennemi : 0 s'il est paralysé ou retenu par le héros, réduite par le givre.
+const paceOf = (enemy) => (enemy.stun > 0 || enemy.blocker ? 0 : enemy.slowTime > 0 ? enemy.slow : 1);
+
+// Le héros arrête un ennemi : celui-ci cesse de marcher et se met à frapper.
+function engage(enemy, blocker) {
+  enemy.blocker = blocker;
+  enemy.strike = 0.4 + Math.random() * 0.6;
+  enemy.walk.stop();
+  enemy.attack ??= enemy.mixer.clipAction(enemy.character.clips['1H_Melee_Attack_Chop']);
+  enemy.attack.reset().play();
+}
+
+// L'ennemi n'est plus retenu (héros tombé ou parti ailleurs) : il reprend sa marche.
+function release(enemy) {
+  enemy.blocker = null;
+  if (enemy.dead) return;
+  enemy.attack?.stop();
+  enemy.walk.play();
+}
+
 // Avance l'ennemi sur le chemin et le tourne en douceur dans le sens de la marche.
 function moveEnemy(enemy, dt) {
-  enemy.dist += enemy.def.speed * dt;
+  const pace = paceOf(enemy);
+  enemy.stun = Math.max(0, enemy.stun - dt);
+  enemy.slowTime = Math.max(0, enemy.slowTime - dt);
+  // Petits éclats au-dessus d'un ennemi paralysé (étincelles) ou ralenti (flocons).
+  enemy.sparkle -= dt;
+  if (enemy.sparkle <= 0 && (enemy.stun > 0 || enemy.slowTime > 0)) {
+    enemy.sparkle = 0.2;
+    const at = enemy.group.position;
+    const x = at.x + (Math.random() - 0.5) * 0.35;
+    const z = at.z + (Math.random() - 0.5) * 0.35;
+    if (enemy.stun > 0) fx.emit({ x, y: enemy.height * (0.3 + Math.random() * 0.6), z, life: 0.25, from: 0.13, to: 0.02, hue: 0xdff1ff, lit: 1 });
+    else fx.emit({ x, y: enemy.height * 0.95, z, vy: -0.5, life: 0.6, from: 0.07, to: 0.03, hue: 0xcfefff, alpha: 0.9, lit: 1 });
+  }
+  enemy.dist += enemy.def.speed * pace * dt;
   pointOnPath(enemy.dist, enemy.group.position);
   pointOnPath(enemy.dist + 0.2, ahead);
   const dx = ahead.x - enemy.group.position.x;
@@ -576,7 +772,8 @@ function moveEnemy(enemy, dt) {
   // Petit sursaut quand il vient d'être touché.
   enemy.punch = Math.max(0, enemy.punch - dt * 7);
   enemy.model.scale.setScalar(enemy.def.scale * (1 + 0.16 * enemy.punch));
-  enemy.mixer.update(dt);
+  // L'animation suit l'allure : figée s'il est paralysé, au ralenti dans le givre.
+  enemy.mixer.update(dt * (enemy.blocker && enemy.stun === 0 ? 1 : pace));
 }
 
 // Affiche la barre de vie dès que l'ennemi est blessé, la cache s'il est de nouveau indemne.
@@ -611,6 +808,22 @@ function castHeal(mage, dt) {
   play('heal');
 }
 
+// Le roi liche fait régulièrement surgir des osselets juste devant lui.
+const MAX_ENEMIES = 70;
+function castSummon(lord, dt) {
+  lord.summonTimer -= dt;
+  if (lord.summonTimer > 0) return;
+  const { type, count, every } = lord.def.summon;
+  lord.summonTimer = every;
+  if (enemies.length + count > MAX_ENEMIES) return;
+  for (let i = 0; i < count; i++) spawnEnemy(type, lord.hpScale, { dist: lord.dist + 0.4 + 0.3 * i, summoned: true });
+  const at = lord.group.position;
+  addMark(at.x, at.z, 1, 0xb98cff, 0.7, false, 0.8);
+  addMark(at.x, at.z, 1, 0xb98cff, 0.7, true, 0.16);
+  fx.burst({ x: at.x, y: 0.3, z: at.z }, 14, { hue: 0xb98cff, from: 0.2, to: 0.04, life: 0.8, speed: 1.4, up: 1.6, lit: 1, spread: 0.6 });
+  play('summon');
+}
+
 function disposeEnemy(enemy) {
   scene.remove(enemy.group);
   enemy.mixer.stopAllAction();
@@ -624,6 +837,7 @@ const CORPSE_SINK = 0.5; // durée pendant laquelle le tas d'os s'enfonce dans l
 // killed = true : le squelette s'effondre en tas d'os avant de disparaître.
 function removeEnemy(enemy, killed) {
   enemy.dead = true;
+  enemy.blocker = null;
   enemies.splice(enemies.indexOf(enemy), 1);
   if (!killed) return disposeEnemy(enemy);
   enemy.bar.visible = false;
@@ -650,23 +864,41 @@ function updateCorpses(dt) {
   }
 }
 
-function hitEnemy(enemy, damage) {
+// Remplit la jauge du pouvoir ultime ; pleine, elle attend que le joueur s'en serve.
+function addCharge(points) {
+  if (state.charge >= powerNeed()) return;
+  state.charge = Math.min(powerNeed(), state.charge + points);
+  if (state.charge < powerNeed()) return;
+  play('ready');
+  tip('power', 'Pouvoir prêt : touchez l’éclair, à droite');
+}
+
+// blockable : coup de flèche, qu'un bouclier arrête en partie.
+// power : coup d'un pouvoir ultime, qui ne recharge pas la jauge.
+function hitEnemy(enemy, damage, { blockable = false, power = false } = {}) {
   if (enemy.dead) return;
+  const at = enemy.group.position;
+  if (blockable && enemy.def.shield) {
+    damage *= enemy.def.shield;
+    fx.burst({ x: at.x, y: enemy.height * 0.55, z: at.z }, 3, { hue: 0x9fc4ff, from: 0.13, to: 0.03, life: 0.3, speed: 1.5, up: 0.5, lit: 1 });
+  }
   enemy.hp -= damage;
   enemy.punch = 1;
-  const at = enemy.group.position;
   if (enemy.hp <= 0) {
     removeEnemy(enemy, true);
-    state.gold += enemy.def.reward;
+    state.gold += enemy.bounty;
+    if (!power) addCharge(enemy.bounty);
     if (enemy.def.boss) {
       play('impact', { rate: 0.7, vary: 0 });
       fx.shake(0.8);
       fx.burst({ x: at.x, y: 0.4, z: at.z }, 26, { hue: 0xefe8d4, from: 0.3, to: 1.1, life: 1, speed: 2.4, up: 1.6, drag: 2, alpha: 0.7, spread: 0.5 });
     }
     play('bones', { vary: 0.18 });
-    play('coins', { volume: 0.8 });
     fx.burst({ x: at.x, y: enemy.height * 0.5, z: at.z }, 8, { hue: 0xefe8d4, from: 0.16, to: 0.5, life: 0.55, speed: 1, up: 0.9, drag: 2.5, alpha: 0.7, spread: 0.2 });
-    fx.floatText({ x: at.x, y: enemy.height + 0.35, z: at.z }, `+${enemy.def.reward}`);
+    if (enemy.bounty > 0) {
+      play('coins', { volume: 0.8 });
+      fx.floatText({ x: at.x, y: enemy.height + 0.35, z: at.z }, `+${enemy.bounty}`);
+    }
     refreshUi();
     return;
   }
@@ -699,6 +931,10 @@ function endWave() {
   if (state.phase === 'build') fx.floatText({ x: gate.x, y: 2.2, z: gate.z + 1 }, `+${WAVE_BONUS}`);
   play('coins', { volume: 1.4, rate: 0.85 });
   if (state.phase === 'won') play('horn', { rate: 1.33, vary: 0 }); // cor plus aigu : la victoire
+  if (state.phase === 'build') {
+    champion.rest();
+    if (!champion.hero.ordered) tip('hero', 'Touchez le chevalier, à droite, puis le chemin pour le poster');
+  }
   refreshUi();
 }
 
@@ -715,7 +951,9 @@ function reset() {
   occupied.clear();
   setPicked(null);
   fx.clear();
-  Object.assign(state, { phase: 'build', gold: START_GOLD, castleHp: CASTLE.hp, wave: 0, spawnTimer: 0 });
+  Object.assign(state, { phase: 'build', gold: START_GOLD, castleHp: CASTLE.hp, wave: 0, spawnTimer: 0, charge: 0, casts: 0, aiming: false });
+  champion.reset();
+  powers.clear();
   refreshUi();
 }
 
@@ -732,13 +970,17 @@ const arrowGeometry = mergeGeometries([
   new THREE.BoxGeometry(0.008, 0.09, 0.1).translate(0, 0, -0.16),
 ]);
 const arrowMaterial = new THREE.MeshLambertMaterial({ color: 0xf2e6c8 });
+const boltMaterial = new THREE.MeshLambertMaterial({ color: 0xc9a66b }); // carreau de la baliste
+const BOLT_SIZE = 2.3; // le carreau est une flèche en plus gros
 
 function fire(tower, target) {
   const def = tower.stats; // caractéristiques au niveau actuel de la tour
   const targetPos = target.group.position;
   tower.aimYaw = Math.atan2(targetPos.x - tower.pos.x, targetPos.z - tower.pos.z);
   tower.kick = 1;
-  play(def.splash > 0 ? 'catapult' : 'arrow');
+  if (def.splash > 0) play('catapult');
+  else if (def.pierce) play('arrow', { rate: 0.55, volume: 1.7 }); // claquement plus grave
+  else play('arrow');
 
   if (def.splash > 0) {
     // Pierre lancée en cloche vers l'endroit où se trouve la cible au moment du tir.
@@ -751,19 +993,21 @@ function fire(tower, target) {
     const duration = Math.max(0.25, from.distanceTo(to) / def.projectileSpeed);
     projectiles.push({ mesh, def, from, to, t: 0, duration, trail: 0 });
   } else {
-    const mesh = new THREE.Mesh(arrowGeometry, arrowMaterial);
+    const mesh = new THREE.Mesh(arrowGeometry, def.pierce ? boltMaterial : arrowMaterial);
+    if (def.pierce) mesh.scale.setScalar(BOLT_SIZE);
     mesh.position.set(tower.pos.x, tower.muzzleY, tower.pos.z);
     scene.add(mesh);
-    projectiles.push({ mesh, def, target }); // flèche qui suit sa cible
+    projectiles.push({ mesh, def, target }); // flèche (ou carreau) qui suit sa cible
   }
 }
 
+// def.power : explosion d'un boulet du pouvoir ultime (ne recharge pas la jauge).
 function explode(at, def) {
   const radius2 = def.splash * def.splash;
   for (const e of [...enemies]) {
     const dx = e.group.position.x - at.x;
     const dz = e.group.position.z - at.z;
-    if (dx * dx + dz * dz <= radius2) hitEnemy(e, def.damage);
+    if (dx * dx + dz * dz <= radius2) hitEnemy(e, def.damage, { power: def.power });
   }
   addMark(at.x, at.z, def.splash, 0xffc070, 0.4, true, 0.45);
   play('impact', { vary: 0.12 });
@@ -780,7 +1024,7 @@ function moveProjectile(p, dt) {
     p.t += dt / p.duration;
     if (p.t >= 1) return explode(p.to, p.def), true;
     p.mesh.position.lerpVectors(p.from, p.to, p.t);
-    p.mesh.position.y += Math.sin(Math.PI * p.t) * ARC_HEIGHT;
+    p.mesh.position.y += Math.sin(Math.PI * p.t) * (p.arc ?? ARC_HEIGHT);
     p.mesh.rotation.x += dt * 7;
     p.mesh.rotation.z += dt * 3;
     p.trail += dt;
@@ -796,13 +1040,85 @@ function moveProjectile(p, dt) {
   aim.y += p.target.height * 0.55;
   const step = p.def.projectileSpeed * dt;
   if (p.mesh.position.distanceTo(aim) <= step) {
-    fx.burst(aim, 4, { hue: 0xfff1b8, from: 0.14, to: 0.04, life: 0.25, speed: 1.4, up: 0.6, lit: 1, alpha: 0.9 });
-    hitEnemy(p.target, p.def.damage);
+    const heavy = Boolean(p.def.pierce);
+    fx.burst(aim, heavy ? 9 : 4, { hue: 0xfff1b8, from: heavy ? 0.22 : 0.14, to: 0.04, life: 0.25, speed: heavy ? 2.2 : 1.4, up: 0.6, lit: 1, alpha: 0.9 });
+    if (heavy) play('impact', { volume: 0.45, rate: 1.5 });
+    hitEnemy(p.target, p.def.damage, { blockable: !heavy }); // le carreau traverse les boucliers
     return true;
   }
   p.mesh.lookAt(aim);
   p.mesh.position.add(aim.sub(p.mesh.position).normalize().multiplyScalar(step));
   return false;
+}
+
+// ---------- Héros et pouvoirs ultimes ----------
+
+// Le détail de leur fonctionnement est dans hero.js et powers.js ; ici, leurs boutons.
+const champion = createHero({ scene, camera, fx, state, enemies, hitEnemy, engage, release, play, addMark, changed: refreshUi });
+const powers = createPowers({
+  scene,
+  fx,
+  state,
+  enemies,
+  projectiles,
+  hitEnemy,
+  paceOf,
+  play,
+  addMark,
+  gate,
+  viewDir,
+  arrowGeometry,
+  arrowMaterial,
+  flash: () => {
+    ui.flash.classList.add('bolt');
+    replay(ui.flash);
+  },
+});
+
+// Le prochain toucher sur le plateau désignera (ou non) le poste du héros.
+function setAiming(on) {
+  state.aiming = on;
+  if (on) {
+    setPicked(null);
+    ui.powerMenu.hidden = true;
+  }
+  refreshUi();
+}
+
+function sendHero(dist) {
+  champion.sendTo(dist);
+  blip(700);
+  setAiming(false);
+}
+
+function usePower(id) {
+  if (!playing() || state.charge < powerNeed()) return false;
+  if (enemies.length === 0) return toast('Aucun ennemi en vue'), false;
+  powers.cast(id);
+  state.charge = 0;
+  state.casts += 1;
+  ui.powerMenu.hidden = true;
+  refreshUi();
+  return true;
+}
+
+// Bouton du héros : anneau de vie autour du portrait, compte à rebours quand il est tombé.
+// Appelée à chaque image, elle ne touche à la page que si quelque chose a changé.
+const heroShown = { hp: -1, wait: -1 };
+function showHero() {
+  const { hp, maxHp, down } = champion.hero;
+  const percent = Math.max(0, Math.ceil((hp / maxHp) * 20) * 5);
+  const wait = Math.ceil(down);
+  if (percent !== heroShown.hp) {
+    heroShown.hp = percent;
+    ui.hero.style.setProperty('--hp', percent);
+  }
+  if (wait !== heroShown.wait) {
+    heroShown.wait = wait;
+    ui.hero.classList.toggle('down', wait > 0);
+    ui.heroWait.hidden = wait === 0;
+    ui.heroWait.textContent = wait;
+  }
 }
 
 // ---------- Boucle de jeu ----------
@@ -816,6 +1132,7 @@ function castleHit(enemy) {
   fx.burst(at, 14, { hue: 0xff8a45, from: 0.22, to: 0.06, life: 0.6, speed: 2.2, up: 2.4, gravity: 7, lit: 1, spread: 0.4 });
   fx.burst(at, 8, { hue: 0x6a6258, from: 0.35, to: 1, life: 0.9, speed: 1.1, up: 1.2, drag: 2, alpha: 0.6, spread: 0.5 });
   fx.shake(0.55);
+  ui.flash.classList.remove('bolt');
   replay(ui.flash);
   refreshUi();
 }
@@ -840,15 +1157,23 @@ function update(dt) {
     const e = enemies[i];
     moveEnemy(e, dt);
     if (e.def.heal) castHeal(e, dt);
+    if (e.def.summon) castSummon(e, dt);
     if (e.dist < pathLength) continue;
     removeEnemy(e, false);
     castleHit(e);
     if (state.phase === 'lost') return;
   }
 
+  champion.update(dt);
+
   for (const t of towers) {
     t.cooldown -= dt;
     if (t.cooldown > 0) continue;
+    if (t.stats.slow) {
+      // Tour de givre : une onde de froid, seulement s'il y a quelqu'un à ralentir.
+      if (frostPulse(t)) t.cooldown = t.stats.fireDelay;
+      continue;
+    }
     const target = pickTarget(t);
     if (!target) continue;
     fire(t, target);
@@ -860,6 +1185,8 @@ function update(dt) {
     scene.remove(projectiles[i].mesh);
     projectiles.splice(i, 1);
   }
+
+  powers.update(dt);
 }
 
 // Vie du décor : feu de camp, pollen dans l'air, cadres des cases qui respirent, nuages.
@@ -979,6 +1306,9 @@ function advance(elapsed) {
   // exactement comme à vitesse normale, seulement plus vite.
   for (let turn = 0; turn < state.speed && playing(); turn++) update(dt);
   for (const t of towers) animateTower(t, dt * state.speed);
+  champion.animate(dt * state.speed);
+  powers.animate(dt * state.speed);
+  showHero();
   updateCorpses(dt * state.speed);
   updateMarks(dt);
   updateAmbience(dt);
@@ -1068,9 +1398,20 @@ ui.canvas.addEventListener('pointerup', (e) => {
   pressed = null;
   if (moved > 12) return;
 
+  // Toucher le plateau referme le menu des pouvoirs, sans rien faire d'autre.
+  if (!ui.powerMenu.hidden) return void (ui.powerMenu.hidden = true);
+
   const rect = ui.canvas.getBoundingClientRect();
   ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+
+  // Le joueur a touché le bouton du héros : ce toucher-ci désigne son poste, sur le chemin.
+  if (state.aiming) {
+    if (!playing() || !raycaster.ray.intersectPlane(groundPlane, groundHit)) return;
+    const post = champion.nearest(groundHit);
+    if (post.gap > 1.2) return toast('Touchez le chemin');
+    return sendHero(post.dist);
+  }
 
   // Les tours sont hautes : si le doigt tombe sur l'une d'elles, on ouvre son menu
   // au lieu de construire par erreur sur la case située derrière.
@@ -1122,6 +1463,22 @@ ui.speed.addEventListener('click', () => {
   ui.speed.setAttribute('aria-label', state.speed > 1 ? 'Revenir à la vitesse normale' : 'Accélérer le jeu');
   blip(state.speed > 1 ? 780 : 520);
 });
+
+// Bouton du héros : un toucher, puis un toucher sur le chemin pour l'y envoyer.
+ui.hero.addEventListener('click', () => {
+  if (!playing()) return;
+  blip();
+  setAiming(!state.aiming);
+});
+
+// Bouton du pouvoir ultime : ouvre le choix des trois pouvoirs quand la jauge est pleine.
+ui.power.addEventListener('click', () => {
+  if (!playing()) return;
+  if (state.charge < powerNeed()) return toast(`Pouvoir en charge : ${Math.floor((state.charge / powerNeed()) * 100)} %`);
+  blip(780);
+  setAiming(false);
+  ui.powerMenu.hidden = !ui.powerMenu.hidden;
+});
 window.addEventListener('resize', resize);
 
 refreshUi();
@@ -1138,6 +1495,12 @@ if (import.meta.env.DEV) {
     tryBuild,
     upgrade: (c, r) => upgradeTower(occupied.get(key(c, r))),
     sell: (c, r) => sellTower(occupied.get(key(c, r))),
+    hero: champion.hero,
+    heroHome: champion.home,
+    sendHero: (dist) => champion.sendTo(dist),
+    usePower,
+    powerReady: () => state.charge >= powerNeed(),
+    spawn: spawnEnemy,
     startWave,
     reset,
     renderer,

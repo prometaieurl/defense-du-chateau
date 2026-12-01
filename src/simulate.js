@@ -1,7 +1,7 @@
 // Outil de réglage, chargé uniquement en développement. Il joue des parties accélérées avec
 // des joueurs simulés pour mesurer la difficulté après un changement dans config.js.
 // Dans la console du navigateur :  __sim.report(30)   (30 parties par type de joueur)
-import { GRID, TOWERS, ENEMIES, WAVES } from './config.js';
+import { GRID, TOWERS, ENEMIES, WAVES, HERO, POWER } from './config.js';
 import { blocked, pathOrder, key } from './grid.js';
 
 export function installSimulator(game) {
@@ -27,6 +27,18 @@ export function installSimulator(game) {
   const shuffled = (list) => list.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map((pair) => pair[1]);
   const nextCost = (tower) => TOWERS[tower.type].upgrades[tower.level]?.cost;
 
+  // Défense choisie au hasard parmi celles qu'on peut payer ; les archers restent les plus
+  // fréquents, et deux tours de givre suffisent.
+  const TASTE = { archers: 4, catapulte: 3, baliste: 2, givre: 1.5 };
+  function chooseTower() {
+    const frosts = game.towers.filter((t) => t.type === 'givre').length;
+    // Le givre ne blesse pas : personne ne commence par lui, et on n'en pose pas plus de deux.
+    const frostOk = game.towers.length >= 3 && frosts < 2;
+    const options = Object.keys(TOWERS).filter((type) => TOWERS[type].cost <= game.state.gold && (type !== 'givre' || frostOk));
+    let roll = Math.random() * options.reduce((sum, type) => sum + TASTE[type], 0);
+    return options.find((type) => (roll -= TASTE[type]) < 0) ?? options[0];
+  }
+
   // Dépense l'or disponible : améliore une tour avec la probabilité `upgradeChance`, sinon
   // construit sur la première case libre de la liste.
   function buyer(cells, upgradeChance) {
@@ -39,8 +51,7 @@ export function installSimulator(game) {
         }
         const free = cells().find(([c, r]) => !game.towers.some((t) => t.cell[0] === c && t.cell[1] === r));
         if (free && game.state.gold >= TOWERS.archers.cost) {
-          const type = game.state.gold >= TOWERS.catapulte.cost && Math.random() < 0.4 ? 'catapulte' : 'archers';
-          game.tryBuild(free[0], free[1], type);
+          game.tryBuild(free[0], free[1], chooseTower());
         } else if (upgradable.length > 0) {
           game.upgrade(...upgradable[0].cell);
         } else {
@@ -50,23 +61,39 @@ export function installSimulator(game) {
     };
   }
 
-  function playOnce(buy) {
+  // Pouvoir ultime : le joueur avisé choisit selon ce qu'il a en face (foudre contre les
+  // costauds, flèches contre une foule, boulets sinon) ; le débutant en prend un au hasard.
+  function castPower(wise) {
+    const foes = game.enemies;
+    if (!game.powerReady() || foes.length < 4) return;
+    const tough = foes.filter((e) => e.def.boss || e.maxHp >= 12 * e.hpScale).length;
+    const ids = Object.keys(POWER.list);
+    const id = !wise ? ids[Math.floor(Math.random() * ids.length)] : tough >= 2 || foes.some((e) => e.def.boss) ? 'foudre' : foes.length >= 10 ? 'fleches' : 'boulets';
+    game.usePower(id);
+  }
+
+  // heroPost : où le joueur envoie le héros (null = il le laisse devant le château).
+  function playOnce({ buy, heroPost, wise }) {
     game.reset();
-    for (let guard = 0; guard < 600 && (game.state.phase === 'build' || game.state.phase === 'wave'); guard++) {
+    const post = heroPost();
+    if (post !== null) game.sendHero(post);
+    for (let guard = 0; guard < 3000 && (game.state.phase === 'build' || game.state.phase === 'wave'); guard++) {
       if (game.state.phase === 'build') {
         buy();
         game.startWave();
       }
-      game.step(5);
+      game.step(1);
+      castPower(wise);
     }
     return { won: game.state.phase === 'won', hp: game.state.castleHp, wave: game.state.wave + 1 };
   }
 
+  const between = (low, high) => low + Math.random() * (high - low);
   const PLAYERS = {
-    'débutant, pose au hasard le long du chemin': () => buyer(() => shuffled(nearPath), 0.5),
-    'appliqué, choisit de bonnes cases': () => buyer(() => shuffled(goodCells), 0.5),
-    'expert, connaît les meilleures cases': () => buyer(() => best, 0.5),
-    'débutant qui n’améliore jamais': () => buyer(() => shuffled(nearPath), 0),
+    'débutant, pose au hasard le long du chemin': () => ({ buy: buyer(() => shuffled(nearPath), 0.5), heroPost: () => (Math.random() < 0.5 ? null : between(2, 18)), wise: false }),
+    'appliqué, choisit de bonnes cases': () => ({ buy: buyer(() => shuffled(goodCells), 0.5), heroPost: () => between(5, 13), wise: true }),
+    'expert, connaît les meilleures cases': () => ({ buy: buyer(() => best, 0.5), heroPost: () => 12, wise: true }),
+    'débutant qui n’améliore jamais': () => ({ buy: buyer(() => shuffled(nearPath), 0), heroPost: () => null, wise: false }),
   };
 
   // Joue `games` parties avec un type de joueur et résume le résultat.
@@ -88,7 +115,7 @@ export function installSimulator(game) {
   window.__sim = {
     // Les réglages en cours : on peut les modifier ici pour essayer une valeur sans recharger
     // la page, par exemple  __sim.config.ENEMIES.mage.hp = 10  puis  __sim.report()
-    config: { TOWERS, ENEMIES, WAVES },
+    config: { TOWERS, ENEMIES, WAVES, HERO, POWER },
     players: Object.keys(PLAYERS),
     series,
     report: (games = 30) => Object.keys(PLAYERS).map((player) => series(player, games)),
